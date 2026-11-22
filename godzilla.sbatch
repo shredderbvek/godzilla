@@ -25,13 +25,56 @@
 
 set -e
 
-# Load MOOSE environment
-if [[ -f "$HOME/moose-env.sh" ]]; then
-    source "$HOME/moose-env.sh"
+# Move to the submission directory before checking or launching the executable.
+cd "${SLURM_SUBMIT_DIR:-$HOME/projects/godzilla}"
+
+# ============================================================
+# Initialize the runtime environment
+# ============================================================
+
+echo "Cleaning inherited software modules..."
+
+# Remove sticky modules too, then restore the two modules required by the job.
+module --force purge
+module load arcc/1.0
+module load slurm/latest
+
+echo "Loading Godzilla runtime modules..."
+
+# moose-env.sh is a build environment and also loads Python and libtirpc.
+# Those modules replace gcc-runtime/11.5.0 with gcc-runtime/15.2.0 even
+# though gcc/15.2.0 itself depends on the former.  The executable only needs
+# the compiler and MPI runtime modules below.
+module load gcc/15.2.0
+module load openmpi/5.0.10
+
+echo "===== Final loaded modules ====="
+module list 2>&1
+
+echo "===== MPI environment ====="
+command -v mpicc
+command -v mpicxx
+command -v mpirun
+command -v srun
+
+echo "===== Missing shared libraries ====="
+if [[ ! -x ./godzilla-opt ]]; then
+    echo "ERROR: ./godzilla-opt is missing or not executable" >&2
+    exit 1
 fi
 
-# Move to Godzilla directory
-cd "${SLURM_SUBMIT_DIR:-$HOME/projects/godzilla}"
+if ! LDD_OUTPUT="$(ldd ./godzilla-opt)"; then
+    echo "ERROR: Unable to inspect ./godzilla-opt dependencies" >&2
+    exit 1
+fi
+
+if grep -q "not found" <<< "$LDD_OUTPUT"; then
+    grep "not found" <<< "$LDD_OUTPUT"
+    echo "ERROR: Missing shared libraries" >&2
+    exit 1
+else
+    echo "No missing shared libraries reported"
+fi
 
 # Parse command line flags
 INPUT_FILE=""

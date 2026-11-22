@@ -139,23 +139,38 @@ def plot_single_csv(csv_path, output_path=None, dpi=300):
     plt.figure(figsize=(8, 5), dpi=dpi)
     plt.plot(strain_plot, stress_val, linestyle='-', color='#1f77b4', lw=2.2, label=csv_path.stem)
 
-    # Annotate yield onset if there is a distinct yield transition
-    if len(stress_val) > 5 and np.max(stress_val) > np.min(stress_val) + 1.0:
-        yield_threshold = stress_val[0] + 0.15 * (np.max(stress_val) - stress_val[0])
-        idx_candidates = np.where(stress_val >= yield_threshold)[0]
-        if len(idx_candidates) > 0:
-            idx_yield = idx_candidates[0]
-            ax = plt.gca()
-            ax.scatter([strain_plot[idx_yield]], [stress_val[idx_yield]], color='#d62728', s=45, zorder=5)
-            y_offset = 0.08 * (np.max(stress_val) - np.min(stress_val))
-            ax.annotate(
-                rf"Yield onset" + "\n" + rf"$\sigma \approx {stress_val[idx_yield]:.1f}$ MPa",
-                xy=(strain_plot[idx_yield], stress_val[idx_yield]),
-                xytext=(strain_plot[idx_yield] + 0.25, stress_val[idx_yield] + y_offset),
-                arrowprops=dict(arrowstyle="->", lw=1.2, color='#d62728'),
-                bbox=dict(boxstyle="round,pad=0.3", facecolor="#ffebee", edgecolor="#d62728"),
-                fontsize=9,
-            )
+    # Physically detect yield onset (deviation from initial elastic slope E0)
+    if len(stress_val) > 10 and (np.max(stress_val) - np.min(stress_val)) > 1.0:
+        n_pts = min(10, len(strain_plot) // 4)
+        if n_pts >= 3:
+            dstrain_init = strain_val[1:n_pts] - strain_val[0]
+            dstress_init = stress_val[1:n_pts] - stress_val[0]
+            valid_init = dstrain_init > 1e-8
+            if np.any(valid_init):
+                E0 = np.median(dstress_init[valid_init] / dstrain_init[valid_init])
+                dstrain_all = np.diff(strain_val)
+                dstress_all = np.diff(stress_val)
+                valid_all = dstrain_all > 1e-8
+                if np.any(valid_all):
+                    tangents = dstress_all / np.where(valid_all, dstrain_all, 1.0)
+                    drop_candidates = np.where(valid_all & (tangents < 0.5 * E0))[0]
+                    if len(drop_candidates) > 0:
+                        idx_yield = drop_candidates[0] + 1
+                        ax = plt.gca()
+                        ax.scatter([strain_plot[idx_yield]], [stress_val[idx_yield]], color='#d62728', s=45, zorder=5)
+                        strain_span = np.max(strain_plot) - np.min(strain_plot)
+                        stress_span = np.max(stress_val) - np.min(stress_val)
+                        x_text = strain_plot[idx_yield] + 0.15 * strain_span
+                        y_text = stress_val[idx_yield] + 0.12 * stress_span
+                        ax.annotate(
+                            rf"Yield onset ($\sigma_y \approx {stress_val[idx_yield]:.2f}$ MPa)" + "\n" +
+                            rf"($\varepsilon \approx {strain_plot[idx_yield]:.4f}\%$, $E \approx {E0 / 1e3:.1f}$ GPa)",
+                            xy=(strain_plot[idx_yield], stress_val[idx_yield]),
+                            xytext=(x_text, y_text),
+                            arrowprops=dict(arrowstyle="->", lw=1.2, color='#d62728'),
+                            bbox=dict(boxstyle="round,pad=0.3", facecolor="#ffebee", edgecolor="#d62728"),
+                            fontsize=9,
+                        )
 
     plt.xlabel(strain_axis_label, fontsize=11)
     plt.ylabel(stress_label, fontsize=11)

@@ -110,7 +110,7 @@
     type = ComputeMultipleCrystalPlasticityStress
     crystal_plasticity_models = 'voce_update'
     tan_mod_type = exact
-    maximum_substep_iteration = 5
+    maximum_substep_iteration = 10
   []
 
   # Constitutive hardening model for single crystal Al (Table 4.3 in Marin 2006)
@@ -187,9 +187,9 @@
   petsc_options_value = ' asm      2              lu            gmres     200'
 
   nl_abs_tol = 1.0e-6
-  nl_rel_tol = 1.0e-5
+  nl_rel_tol = 2.0e-3
   nl_abs_step_tol = 1.0e-6
-  nl_max_its = 20
+  nl_max_its = 25
 
   start_time = 0.0
   end_time = 600.0                      # Total time = 600 s corresponds to true strain = 0.60
@@ -200,9 +200,10 @@
   [TimeStepper]
     type = IterationAdaptiveDT
     dt = 0.005                         # Initial small step to smoothly resolve elastic entry
-    optimal_iterations = 6
+    optimal_iterations = 19
+    iteration_window = 3
     linear_iteration_ratio = 100        # Accommodates parallel ASM linear iterations so dt can grow
-    growth_factor = 1.5
+    growth_factor = 1.25
     cutback_factor = 0.5
   []
 []
