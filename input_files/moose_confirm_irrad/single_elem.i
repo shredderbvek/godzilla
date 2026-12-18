@@ -1,0 +1,554 @@
+# Single element Marin UMAT / MOOSE comparison
+[GlobalParams]
+  displacements = 'disp_x disp_y disp_z'
+[]
+[Problem]
+  extra_tag_vectors = 'ref'
+[]
+[Mesh]
+  file = mesh.inp
+  construct_side_list_from_node_list = true
+[]
+[Physics/SolidMechanics/QuasiStatic/all]
+  strain = FINITE
+  volumetric_locking_correction = true
+  add_variables = true
+  extra_vector_tags = 'ref'
+  generate_output = 'stress_xx stress_yy stress_zz stress_xy stress_xz stress_yz strain_zz'
+[]
+[BCs]
+  [fix_x]
+    type = DirichletBC
+    variable = disp_x
+    value = 0
+    boundary = FIXED_X
+  []
+  [fix_y]
+    type = DirichletBC
+    variable = disp_y
+    value = 0
+    boundary = FIXED_Y
+  []
+  [fix_z]
+    type = DirichletBC
+    variable = disp_z
+    value = 0
+    boundary = FIXED_Z
+  []
+  [pull_x]
+    type = FunctionDirichletBC
+    variable = disp_x
+    boundary = PULL_X
+    function = '0.05*t'
+  []
+[]
+[Materials]
+  [elasticity_tensor]
+    type = ComputeElasticityTensorCP
+    C_ijkl = '185000 125000 125000 185000 125000 185000 118000 118000 118000'
+    fill_method = symmetric9
+    euler_angle_1 = 221.73
+    euler_angle_2 = 86.26
+    euler_angle_3 = 220.71
+  []
+  [stress]
+    type = ComputeMultipleCrystalPlasticityStress
+    crystal_plasticity_models = 'trial_xtalpl'
+    tan_mod_type = exact
+  []
+  [trial_xtalpl]
+    type = CrystalPlasticityKalidindiVoceUpdate
+    number_slip_systems = 12
+    slip_sys_file_name = slip_systems_FCC.txt
+    crystal_lattice_type = FCC
+    ao = 1e-3
+    xm = 0.05
+    h = 190
+    gss_initial = 189.61976305
+    gss_sat_initial = 264.61976305
+    xm_gss = 0
+    ao_sat = 5.0e10
+    n_gss = 1
+    r = 1
+    is_gss_sat_constant = false
+    slip_increment_tolerance = 0.02
+    resistance_tol = 1e-8
+    stol = 1e-8
+  []
+[]
+
+[AuxVariables]
+  [reaction_x]
+    family = LAGRANGE
+    order = FIRST
+  []
+  [gss_01_aux]
+    family = MONOMIAL
+    order = CONSTANT
+  []
+  [gss_02_aux]
+    family = MONOMIAL
+    order = CONSTANT
+  []
+  [gss_03_aux]
+    family = MONOMIAL
+    order = CONSTANT
+  []
+  [gss_04_aux]
+    family = MONOMIAL
+    order = CONSTANT
+  []
+  [gss_05_aux]
+    family = MONOMIAL
+    order = CONSTANT
+  []
+  [gss_06_aux]
+    family = MONOMIAL
+    order = CONSTANT
+  []
+  [gss_07_aux]
+    family = MONOMIAL
+    order = CONSTANT
+  []
+  [gss_08_aux]
+    family = MONOMIAL
+    order = CONSTANT
+  []
+  [gss_09_aux]
+    family = MONOMIAL
+    order = CONSTANT
+  []
+  [gss_10_aux]
+    family = MONOMIAL
+    order = CONSTANT
+  []
+  [gss_11_aux]
+    family = MONOMIAL
+    order = CONSTANT
+  []
+  [gss_12_aux]
+    family = MONOMIAL
+    order = CONSTANT
+  []
+  [slip_rate_01_aux]
+    family = MONOMIAL
+    order = CONSTANT
+  []
+  [slip_rate_02_aux]
+    family = MONOMIAL
+    order = CONSTANT
+  []
+  [slip_rate_03_aux]
+    family = MONOMIAL
+    order = CONSTANT
+  []
+  [slip_rate_04_aux]
+    family = MONOMIAL
+    order = CONSTANT
+  []
+  [slip_rate_05_aux]
+    family = MONOMIAL
+    order = CONSTANT
+  []
+  [slip_rate_06_aux]
+    family = MONOMIAL
+    order = CONSTANT
+  []
+  [slip_rate_07_aux]
+    family = MONOMIAL
+    order = CONSTANT
+  []
+  [slip_rate_08_aux]
+    family = MONOMIAL
+    order = CONSTANT
+  []
+  [slip_rate_09_aux]
+    family = MONOMIAL
+    order = CONSTANT
+  []
+  [slip_rate_10_aux]
+    family = MONOMIAL
+    order = CONSTANT
+  []
+  [slip_rate_11_aux]
+    family = MONOMIAL
+    order = CONSTANT
+  []
+  [slip_rate_12_aux]
+    family = MONOMIAL
+    order = CONSTANT
+  []
+[]
+
+[AuxKernels]
+  [reaction_x]
+    type = ReactionForceAux
+    vector_tag = ref
+    v = disp_x
+    variable = reaction_x
+  []
+  [gss_01]
+    type = MaterialStdVectorAux
+    variable = gss_01_aux
+    property = slip_resistance
+    index = 0
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [gss_02]
+    type = MaterialStdVectorAux
+    variable = gss_02_aux
+    property = slip_resistance
+    index = 1
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [gss_03]
+    type = MaterialStdVectorAux
+    variable = gss_03_aux
+    property = slip_resistance
+    index = 2
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [gss_04]
+    type = MaterialStdVectorAux
+    variable = gss_04_aux
+    property = slip_resistance
+    index = 3
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [gss_05]
+    type = MaterialStdVectorAux
+    variable = gss_05_aux
+    property = slip_resistance
+    index = 4
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [gss_06]
+    type = MaterialStdVectorAux
+    variable = gss_06_aux
+    property = slip_resistance
+    index = 5
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [gss_07]
+    type = MaterialStdVectorAux
+    variable = gss_07_aux
+    property = slip_resistance
+    index = 6
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [gss_08]
+    type = MaterialStdVectorAux
+    variable = gss_08_aux
+    property = slip_resistance
+    index = 7
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [gss_09]
+    type = MaterialStdVectorAux
+    variable = gss_09_aux
+    property = slip_resistance
+    index = 8
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [gss_10]
+    type = MaterialStdVectorAux
+    variable = gss_10_aux
+    property = slip_resistance
+    index = 9
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [gss_11]
+    type = MaterialStdVectorAux
+    variable = gss_11_aux
+    property = slip_resistance
+    index = 10
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [gss_12]
+    type = MaterialStdVectorAux
+    variable = gss_12_aux
+    property = slip_resistance
+    index = 11
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [slip_rate_01]
+    type = MaterialStdVectorAux
+    variable = slip_rate_01_aux
+    property = slip_increment
+    index = 0
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [slip_rate_02]
+    type = MaterialStdVectorAux
+    variable = slip_rate_02_aux
+    property = slip_increment
+    index = 1
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [slip_rate_03]
+    type = MaterialStdVectorAux
+    variable = slip_rate_03_aux
+    property = slip_increment
+    index = 2
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [slip_rate_04]
+    type = MaterialStdVectorAux
+    variable = slip_rate_04_aux
+    property = slip_increment
+    index = 3
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [slip_rate_05]
+    type = MaterialStdVectorAux
+    variable = slip_rate_05_aux
+    property = slip_increment
+    index = 4
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [slip_rate_06]
+    type = MaterialStdVectorAux
+    variable = slip_rate_06_aux
+    property = slip_increment
+    index = 5
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [slip_rate_07]
+    type = MaterialStdVectorAux
+    variable = slip_rate_07_aux
+    property = slip_increment
+    index = 6
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [slip_rate_08]
+    type = MaterialStdVectorAux
+    variable = slip_rate_08_aux
+    property = slip_increment
+    index = 7
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [slip_rate_09]
+    type = MaterialStdVectorAux
+    variable = slip_rate_09_aux
+    property = slip_increment
+    index = 8
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [slip_rate_10]
+    type = MaterialStdVectorAux
+    variable = slip_rate_10_aux
+    property = slip_increment
+    index = 9
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [slip_rate_11]
+    type = MaterialStdVectorAux
+    variable = slip_rate_11_aux
+    property = slip_increment
+    index = 10
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [slip_rate_12]
+    type = MaterialStdVectorAux
+    variable = slip_rate_12_aux
+    property = slip_increment
+    index = 11
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+[]
+
+[Postprocessors]
+  [eng_strain_x]
+    type = AverageNodalVariableValue
+    variable = disp_x
+    boundary = PULL_X
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [RF1_total_N]
+    type = NodalSum
+    variable = reaction_x
+    boundary = PULL_X
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [RF1_fixed_N]
+    type = NodalSum
+    variable = reaction_x
+    boundary = FIXED_X
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [eng_stress_MPa]
+    type = ParsedPostprocessor
+    pp_names = 'RF1_total_N'
+    expression = 'RF1_total_N / 1.0'
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [force_imbalance_N]
+    type = ParsedPostprocessor
+    pp_names = 'RF1_total_N RF1_fixed_N'
+    expression = 'RF1_total_N + RF1_fixed_N'
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [S11_mean_MPa]
+    type = ElementAverageValue
+    variable = stress_xx
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [gss_01]
+    type = ElementAverageValue
+    variable = gss_01_aux
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [gss_02]
+    type = ElementAverageValue
+    variable = gss_02_aux
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [gss_03]
+    type = ElementAverageValue
+    variable = gss_03_aux
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [gss_04]
+    type = ElementAverageValue
+    variable = gss_04_aux
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [gss_05]
+    type = ElementAverageValue
+    variable = gss_05_aux
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [gss_06]
+    type = ElementAverageValue
+    variable = gss_06_aux
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [gss_07]
+    type = ElementAverageValue
+    variable = gss_07_aux
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [gss_08]
+    type = ElementAverageValue
+    variable = gss_08_aux
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [gss_09]
+    type = ElementAverageValue
+    variable = gss_09_aux
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [gss_10]
+    type = ElementAverageValue
+    variable = gss_10_aux
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [gss_11]
+    type = ElementAverageValue
+    variable = gss_11_aux
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [gss_12]
+    type = ElementAverageValue
+    variable = gss_12_aux
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [slip_rate_01]
+    type = ElementAverageValue
+    variable = slip_rate_01_aux
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [slip_rate_02]
+    type = ElementAverageValue
+    variable = slip_rate_02_aux
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [slip_rate_03]
+    type = ElementAverageValue
+    variable = slip_rate_03_aux
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [slip_rate_04]
+    type = ElementAverageValue
+    variable = slip_rate_04_aux
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [slip_rate_05]
+    type = ElementAverageValue
+    variable = slip_rate_05_aux
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [slip_rate_06]
+    type = ElementAverageValue
+    variable = slip_rate_06_aux
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [slip_rate_07]
+    type = ElementAverageValue
+    variable = slip_rate_07_aux
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [slip_rate_08]
+    type = ElementAverageValue
+    variable = slip_rate_08_aux
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [slip_rate_09]
+    type = ElementAverageValue
+    variable = slip_rate_09_aux
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [slip_rate_10]
+    type = ElementAverageValue
+    variable = slip_rate_10_aux
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [slip_rate_11]
+    type = ElementAverageValue
+    variable = slip_rate_11_aux
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+  [slip_rate_12]
+    type = ElementAverageValue
+    variable = slip_rate_12_aux
+    execute_on = 'INITIAL TIMESTEP_END'
+  []
+[]
+
+[Preconditioning]
+  [smp]
+    type = SMP
+    full = true
+  []
+[]
+[Executioner]
+  type = Transient
+  solve_type = NEWTON
+  automatic_scaling = true
+
+  nl_abs_tol = 1e-6
+  nl_rel_tol = 1e-6
+  nl_max_its = 30
+
+  start_time = 0
+  end_time = 1
+  num_steps = 10000
+
+  dtmin = 1e-6
+  dtmax = 0.005
+
+  [TimeStepper]
+    type = IterationAdaptiveDT
+    dt = 1e-6
+    optimal_iterations = 18
+    iteration_window = 3
+    growth_factor = 1.5
+    cutback_factor = 0.5
+  []
+[]
+[Outputs]
+  csv = true
+  exodus = true
+  file_base = input_files/moose_confirm_irrad/output/single_elem_out
+  execute_on = 'INITIAL TIMESTEP_END'
+[]
