@@ -1,10 +1,37 @@
+//
+// Created by ghostrobot96 on 12/16/26.
+//
+//* This file is part of the MOOSE framework
+//* https://mooseframework.inl.gov
+//*
+//* All rights reserved, see COPYRIGHT for full restrictions
+//* https://github.com/idaholab/moose/blob/master/COPYRIGHT
+//*
+//* Licensed under LGPL 2.1, please see LICENSE for details
+//* https://www.gnu.org/licenses/lgpl-2.1.html
+
 #pragma once
 
+#include "Material.h"
+#include "DelimitedFileReader.h"
+#include "RankTwoTensor.h"
+#include "RankFourTensor.h"
+
+/**
+ * CrystalPlasticityGlideClimbStressUpdateBase is a modified copy of
+ * CrystalPlasticityStressUpdateBase in which the plastic velocity gradient is additively
+ * decomposed into a glide part (Schmid tensor P = s x m) and a climb part
+ * (climb tensor C = s x s, pure edge, one climb system per slip system).
+ *
+ * This class must be driven by a stress calculator that stores pointers to
+ * CrystalPlasticityGlideClimbStressUpdateBase (not CrystalPlasticityStressUpdateBase).
+ */
 class CrystalPlasticityGlideClimbStressUpdateBase : public Material
 {
-  public:
-    static InputParameters validParams();
-    CrystalPlasticityGlideClimbStressUpdateBase(const InputParameters & parameters);
+public:
+  static InputParameters validParams();
+
+  CrystalPlasticityGlideClimbStressUpdateBase(const InputParameters & parameters);
 
   /// Sets the value of the global variable _qp for inheriting classes
   void setQp(const unsigned int & qp);
@@ -12,7 +39,8 @@ class CrystalPlasticityGlideClimbStressUpdateBase : public Material
   /// Sets the value of the _substep_dt for inheriting classes
   void setSubstepDt(const Real & substep_dt);
 
-  ///@{ Retained as empty methods to avoid a warning from Material.C in framework. These methods are unused in all inheriting classes and should not be overwritten.
+  ///@{ Retained as empty methods to avoid a warning from Material.C in framework. These methods
+  /// are unused in all inheriting classes and should not be overwritten.
   virtual void resetQpProperties() final {}
   virtual void resetProperties() final {}
   ///@}
@@ -23,7 +51,9 @@ class CrystalPlasticityGlideClimbStressUpdateBase : public Material
    * This class is often overwritten by inherting classes.
    */
   virtual void initQpStatefulProperties() override;
-  virtual void setMaterialVectorSize(); //modified
+
+  /// Sizes the vector material properties (including the climb quantities)
+  virtual void setMaterialVectorSize();
 
   /**
    * A helper method to read in plane normal and direction vectors from a file
@@ -40,54 +70,63 @@ class CrystalPlasticityGlideClimbStressUpdateBase : public Material
   void transformHexagonalMillerBravaisSlipSystems(const MooseUtils::DelimitedFileReader & reader);
 
   /**
-   * Computes the Schmid tensor (m x n) and Climb tensor (m x m) for the original (reference) crystal
-   * lattice orientation for each glide slip system. (edge dislocation only)
+   * Computes the Schmid tensor (s x m) and the climb tensor (s x s) for the original
+   * (reference) crystal lattice orientation for each slip system (edge dislocations only
+   * contribute to climb).
    */
   void calculateFlowDirection(const RankTwoTensor & crysrot);
 
   /**
-   * Computes the shear stess for each slip system
+   * Computes the resolved shear stress tau = PK2 : P for each slip system, and also the
+   * resolved normal stress eta = PK2 : C (calls calculateResolvedStressNormal) so that the
+   * existing stress calculator interface does not need an extra call.
    */
   void calculateShearStress(const RankTwoTensor & pk2,
                             const RankTwoTensor & inverse_eigenstrain_deformation_grad,
                             const unsigned int & num_eigenstrains);
-  /*
-   * computes the resolved stress normal for each slip system
+
+  /**
+   * Computes the resolved normal stress eta = PK2 : C along the slip direction for each
+   * slip system
    */
   void calculateResolvedStressNormal(const RankTwoTensor & pk2,
-                            const RankTwoTensor & inverse_eigenstrain_deformation_grad,
-                            const unsigned int & num_eigenstrains); //added
+                                     const RankTwoTensor & inverse_eigenstrain_deformation_grad,
+                                     const unsigned int & num_eigenstrains);
+
   /**
-   * Calculates the total value of $\frac{d\mathbf{F}^P^{-1}}{d\mathbf{PK2}}$ and
-   * is intended to be an overwritten helper method for inheriting classes with
-   * multiple constitutive dislocation slip mechanisms, e.g. glide and twinning,
-   * $\sum_i \frac{d\mathbf{F}^P^{-1}}{d\mathbf{PK2}_i}$
+   * Calculates the total value of $\frac{d\mathbf{F}^P^{-1}}{d\mathbf{PK2}}$ including the
+   * glide and the climb contributions:
+   * $\sum_\alpha (-F^{p-1}_{old} P_\alpha) \frac{d\dot\gamma_g}{d\tau} \Delta t \otimes
+   *  \frac{d\tau}{dS} + \sum_\beta (-F^{p-1}_{old} C_\beta) \frac{d\dot\gamma_c}{d\eta}
+   *  \Delta t \otimes \frac{d\eta}{dS}$
    */
   virtual void calculateTotalPlasticDeformationGradientDerivative(
       RankFourTensor & dfpinvdpk2,
       const RankTwoTensor & inverse_plastic_deformation_grad_old,
       const RankTwoTensor & inverse_eigenstrain_deformation_grad_old,
-      const unsigned int & num_eigenstrains); //modified
+      const unsigned int & num_eigenstrains);
 
   /**
    * A helper method to rotate the a direction and plane normal system set into
-   * the local crystal llatice orientation as defined by the crystal rotation
-   * tensor from the Elasticity tensor class.
+   * the local crystal lattice orientation as defined by the crystal rotation
+   * tensor from the Elasticity tensor class, and compute P = (Q s) x (Q m).
    */
   void calculateSchmidTensor(const unsigned int & number_dislocation_systems,
                              const std::vector<RealVectorValue> & plane_normal_vector,
                              const std::vector<RealVectorValue> & direction_vector,
                              std::vector<RankTwoTensor> & schmid_tensor,
                              const RankTwoTensor & crysrot);
-  /*
-   * A helper method to rotate the direction normal into local cystal lattice orientation
+
+  /**
+   * A helper method to rotate the slip direction into the local crystal lattice orientation
    * as defined by the crystal rotation tensor from the elasticity tensor class, and calculate
-   * the climb tensor $\C^\alpha_0 = (Q s^\alpha_c) \otimes (Q s^\alpha_c) $
+   * the climb tensor $C^\alpha_0 = (Q s^\alpha) \otimes (Q s^\alpha)$
    */
   void calculateClimbTensor(const unsigned int & number_dislocation_systems,
-                             const std::vector<RealVectorValue> & direction_vector,
-                             std::vector<RankTwoTensor> & climb_tensor,
-                             const RankTwoTensor & crysrot); //added
+                            const std::vector<RealVectorValue> & direction_vector,
+                            std::vector<RankTwoTensor> & climb_tensor,
+                            const RankTwoTensor & crysrot);
+
   /**
    * A helper method to sort the slip systems of a crystal into cross slip families based
    * on common slip directions.  This method determines if slip directions are parallel,
@@ -135,30 +174,32 @@ class CrystalPlasticityGlideClimbStressUpdateBase : public Material
   virtual void updateSubstepConstitutiveVariableValues() {}
 
   /**
-   * This virtual method is called to calculate the slip system slip
-   * increment based on the constitutive model defined in the child class.
+   * This virtual method is called to calculate the glide slip rate and the climb
+   * plastic deformation rate based on the constitutive model defined in the child class.
    * This method must be overwritten in the child class.
    */
   virtual bool calculateSlipRate() = 0;
 
-  virtual void calculateEquivalentSlipIncrement(RankTwoTensor & /*equivalent_slip_increment*/); //modified
+  /**
+   * Sums the glide and climb contributions to the plastic velocity gradient increment:
+   * $\sum_\alpha (\dot\gamma_g P + \dot\gamma_c C) \Delta t$
+   */
+  virtual void calculateEquivalentSlipIncrement(RankTwoTensor & equivalent_slip_increment);
 
   /**
-   * This virtual method is called to find the derivative of the slip increment due to glide
-   * with respect to the applied shear stress and derivative of slip increment due to climb with
-   * respect to applied resolved stress normal on the slip system based on the
-   * constiutive model defined in the child class.  This method must be overwritten
+   * This virtual method is called to find the derivative of the slip rate due to glide
+   * with respect to the applied shear stress and the derivative of the climb rate with
+   * respect to the applied resolved stress normal on the slip system based on the
+   * constitutive model defined in the child class.  This method must be overwritten
    * in the child class.
    */
-  virtual void calculateConstitutiveSlipDerivative(std::vector<Real> & /*dslip_dtau*/, std::vector<Real> & /*dslip_deta*/) = 0;
+  virtual void calculateConstitutiveSlipDerivative(std::vector<Real> & dslip_dtau,
+                                                   std::vector<Real> & dslip_deta) = 0;
 
-  /**
-   * Finalizes the values of the state variables and slip system resistance
-   * for the current timestep after convergence has been reached.
-   */
-
+  /// Caches the state variables before the update, for the convergence check
   virtual void cacheStateVariablesBeforeUpdate() {}
 
+  /// Calculates the rates of the state variables
   virtual void calculateStateVariableEvolutionRateComponent() {}
 
   /**
@@ -167,6 +208,7 @@ class CrystalPlasticityGlideClimbStressUpdateBase : public Material
    */
   virtual bool updateStateVariables() = 0;
 
+  /// Calculates the slip system resistance from the current state variables
   virtual void calculateSlipResistance() {}
 
   /**
@@ -205,10 +247,10 @@ protected:
 
   /// Internal variable update equation tolerance
   Real _rel_state_var_tol;
-  /// Slip increment tolerance due to glide
-  Real _slip_incr_glide_tol; //renamed
-  /// Plastic deformation increment tolerance due to climb
-  Real _plastic_deformation_incr_climb_tol; //added
+  /// Maximum allowable slip increment due to glide
+  Real _slip_incr_glide_tol;
+  /// Maximum allowable plastic deformation increment due to climb
+  Real _plastic_deformation_incr_climb_tol;
   /// Tolerance for change in slip system resistance over an increment
   Real _resistance_tol;
   /// Residual tolerance when variable value is zero. Default 1e-12.
@@ -219,22 +261,22 @@ protected:
   const MaterialProperty<std::vector<Real>> & _slip_resistance_old;
   ///@}
 
-  /// Current slip increment material property due to glide
-  MaterialProperty<std::vector<Real>> & _slip_increment_glide; //renamed
-  /// Current plastic deformation increment material property due to climb
-  MaterialProperty<std::vector<Real>> & _plastic_deformation_increment_climb; //added
+  /// Current slip rate due to glide
+  MaterialProperty<std::vector<Real>> & _slip_increment_glide;
+  /// Current plastic deformation rate due to climb
+  MaterialProperty<std::vector<Real>> & _plastic_deformation_increment_climb;
 
-  ///@{Slip system direction and normal and associated Schmid tensor, and Climb tensor
+  ///@{Slip system direction and normal and associated Schmid tensor and climb tensor
   std::vector<RealVectorValue> _slip_direction;
   std::vector<RealVectorValue> _slip_plane_normal;
   MaterialProperty<std::vector<RankTwoTensor>> & _flow_direction;
-  MaterialProperty<std::vector<RankTwoTensor>> & _climb_direction; //added
+  MaterialProperty<std::vector<RankTwoTensor>> & _climb_direction;
   ///@}
 
   /// Resolved shear stress on each slip system
   MaterialProperty<std::vector<Real>> & _tau;
-  /// Resolved stress normal on each slip system
-  MaterialProperty<std::vector<Real>> & _eta; //added
+  /// Resolved stress normal (along the slip direction) on each slip system
+  MaterialProperty<std::vector<Real>> & _eta;
 
   /// Flag to print to console warning messages on stress, constitutive model convergence
   const bool _print_convergence_message;

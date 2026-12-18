@@ -25,8 +25,8 @@ CrystalPlasticityGlideClimbStressUpdateBase::validParams()
       "base_name",
       "Optional parameter that allows the user to define multiple crystal plasticity mechanisms");
   params.addClassDescription(
-      "Crystal Plasticity base class: handles the Newton iteration over the stress residual and "
-      "calculates the Jacobian based on constitutive laws provided by inheriting classes");
+      "Crystal plasticity base class with dislocation glide and climb: provides the constitutive "
+      "interface (slip rates, derivatives, state variables) used by the stress calculator");
 
   // The return stress increment classes are intended to be iterative materials, so must set compute
   // = false for all inheriting classes
@@ -61,14 +61,13 @@ CrystalPlasticityGlideClimbStressUpdateBase::validParams()
                         0,
                         "Quanity of slip planes belonging to a single cross slip direction; used "
                         "to determine cross slip families");
-  params.addParam<Real>(
-      "slip_increment_glide_tolerance",
-      2e-2,
-      "Maximum allowable slip in an increment for each individual constitutive model");
+  params.addParam<Real>("slip_increment_glide_tolerance",
+                        2e-2,
+                        "Maximum allowable glide slip in an increment on each slip system");
   params.addParam<Real>(
       "plastic_deformation_increment_climb_tolerance",
       2e-2,
-      "Maximum allowable slip in an increment for each individual constitutive model");
+      "Maximum allowable climb plastic deformation in an increment on each climb system");
   params.addParam<Real>(
       "stol", 1e-2, "Constitutive internal state variable relative change tolerance");
   params.addParam<Real>("resistance_tol",
@@ -101,14 +100,16 @@ CrystalPlasticityGlideClimbStressUpdateBase::CrystalPlasticityGlideClimbStressUp
 
     _rel_state_var_tol(getParam<Real>("stol")),
     _slip_incr_glide_tol(getParam<Real>("slip_increment_glide_tolerance")),
-    _plastic_deformation_incr_climb_tol(getParam<Real>("plastic_deformation_increment_climb_tolerance")),
+    _plastic_deformation_incr_climb_tol(
+        getParam<Real>("plastic_deformation_increment_climb_tolerance")),
     _resistance_tol(getParam<Real>("resistance_tol")),
     _zero_tol(getParam<Real>("zero_tol")),
 
     _slip_resistance(declareProperty<std::vector<Real>>(_base_name + "slip_resistance")),
     _slip_resistance_old(getMaterialPropertyOld<std::vector<Real>>(_base_name + "slip_resistance")),
     _slip_increment_glide(declareProperty<std::vector<Real>>(_base_name + "slip_increment_glide")),
-    _plastic_deformation_increment_climb(declareProperty<std::vector<Real>>(_base_name + "plastic_deformation_increment_climb")),
+    _plastic_deformation_increment_climb(
+        declareProperty<std::vector<Real>>(_base_name + "plastic_deformation_increment_climb")),
 
     _slip_direction(_number_slip_systems),
     _slip_plane_normal(_number_slip_systems),
@@ -116,7 +117,8 @@ CrystalPlasticityGlideClimbStressUpdateBase::CrystalPlasticityGlideClimbStressUp
     _climb_direction(declareProperty<std::vector<RankTwoTensor>>(_base_name + "climb_direction")),
     _tau(declareProperty<std::vector<Real>>(_base_name + "applied_shear_stress")),
     _eta(declareProperty<std::vector<Real>>(_base_name + "applied_resolved_stress_normal")),
-    _print_convergence_message(getParam<bool>("print_state_variable_convergence_error_messages"))
+    _print_convergence_message(getParam<bool>("print_state_variable_convergence_error_messages")),
+    _substep_dt(0.0)
 {
   getSlipSystems();
   sortCrossSlipFamilies();
@@ -137,20 +139,20 @@ void
 CrystalPlasticityGlideClimbStressUpdateBase::setMaterialVectorSize()
 {
   _tau[_qp].resize(_number_slip_systems);
-  _eta[_qp].resize(_number_slip_systems); //added
+  _eta[_qp].resize(_number_slip_systems);
   _flow_direction[_qp].resize(_number_slip_systems);
-  _climb_direction[_qp].resize(_number_slip_systems); //added
+  _climb_direction[_qp].resize(_number_slip_systems);
   for (const auto i : make_range(_number_slip_systems))
   {
     _flow_direction[_qp][i].zero();
-    _climb_direction[_qp][i].zero(); //added
+    _climb_direction[_qp][i].zero();
     _tau[_qp][i] = 0.0;
-    _eta[_qp][i] = 0.0; //added
+    _eta[_qp][i] = 0.0;
   }
 
   _slip_resistance[_qp].resize(_number_slip_systems);
-  _slip_increment_glide[_qp].resize(_number_slip_systems); //renamed
-  _plastic_deformation_increment_climb[_qp].resize(_number_slip_systems); //added
+  _slip_increment_glide[_qp].resize(_number_slip_systems);
+  _plastic_deformation_increment_climb[_qp].resize(_number_slip_systems);
 }
 
 void
@@ -213,8 +215,8 @@ CrystalPlasticityGlideClimbStressUpdateBase::getSlipSystems()
   }
 
   if (orthonormal_error)
-    mooseError("CrystalPlasticityGlideClimbStressUpdateBase Error: The slip system file contains a slip "
-               "direction and plane normal pair that are not orthonormal in the Cartesian "
+    mooseError("CrystalPlasticityGlideClimbStressUpdateBase Error: The slip system file contains a "
+               "slip direction and plane normal pair that are not orthonormal in the Cartesian "
                "coordinate system.");
 }
 
@@ -224,19 +226,17 @@ CrystalPlasticityGlideClimbStressUpdateBase::transformHexagonalMillerBravaisSlip
 {
   const unsigned int miller_bravais_indices = 4;
   RealVectorValue temporary_slip_direction, temporary_slip_plane;
-  // temporary_slip_plane.resize(LIBMESH_DIM);
-  // temporary_slip_direction.resize(LIBMESH_DIM);
 
   if (_unit_cell_dimension[0] != _unit_cell_dimension[1] ||
       _unit_cell_dimension[0] == _unit_cell_dimension[2])
-    mooseError("CrystalPlasticityGlideClimbStressUpdateBase Error: The specified unit cell dimensions are "
-               "not consistent with expectations for "
-               "HCP crystal hexagonal lattices.");
+    mooseError("CrystalPlasticityGlideClimbStressUpdateBase Error: The specified unit cell "
+               "dimensions are not consistent with expectations for HCP crystal hexagonal "
+               "lattices.");
   else if (reader.getData(0).size() != miller_bravais_indices * 2)
-    mooseError("CrystalPlasticityGlideClimbStressUpdateBase Error: The number of entries in the first row of "
-               "the slip system file is not consistent with the expectations for the 4-index "
-               "Miller-Bravais assumption for HCP crystals. This file should represent both the "
-               "slip plane normal and the slip direction with 4-indices each.");
+    mooseError("CrystalPlasticityGlideClimbStressUpdateBase Error: The number of entries in the "
+               "first row of the slip system file is not consistent with the expectations for the "
+               "4-index Miller-Bravais assumption for HCP crystals. This file should represent "
+               "both the slip plane normal and the slip direction with 4-indices each.");
 
   // set up the tranformation matrices
   RankTwoTensor transform_matrix;
@@ -257,9 +257,9 @@ CrystalPlasticityGlideClimbStressUpdateBase::transformHexagonalMillerBravaisSlip
         basal_pl_sum += reader.getData(i)[k];
 
       if (basal_pl_sum > _zero_tol)
-        mooseError(
-            "CrystalPlasticityGlideClimbStressUpdateBase Error: The specified HCP basal plane Miller-Bravais "
-            "indices do not sum to zero. Check the values supplied in the associated text file.");
+        mooseError("CrystalPlasticityGlideClimbStressUpdateBase Error: The specified HCP basal "
+                   "plane Miller-Bravais indices do not sum to zero. Check the values supplied in "
+                   "the associated text file.");
 
       // Check that the slip direction indices of the basal plane sum to zero for consistency
       Real basal_dir_sum = 0.0;
@@ -267,10 +267,10 @@ CrystalPlasticityGlideClimbStressUpdateBase::transformHexagonalMillerBravaisSlip
         basal_dir_sum += reader.getData(i)[k];
 
       if (basal_dir_sum > _zero_tol)
-        mooseError("CrystalPlasticityGlideClimbStressUpdateBase Error: The specified HCP slip direction "
-                   "Miller-Bravais indices in the basal plane (U, V, and T) do not sum to zero "
-                   "within the user specified tolerance (try loosing zero_tol if using the default "
-                   "value). Check the values supplied in the associated text file.");
+        mooseError("CrystalPlasticityGlideClimbStressUpdateBase Error: The specified HCP slip "
+                   "direction Miller-Bravais indices in the basal plane (U, V, and T) do not sum "
+                   "to zero within the user specified tolerance (try loosing zero_tol if using the "
+                   "default value). Check the values supplied in the associated text file.");
 
       if (j < miller_bravais_indices)
       {
@@ -387,7 +387,7 @@ CrystalPlasticityGlideClimbStressUpdateBase::calculateFlowDirection(const RankTw
   calculateSchmidTensor(
       _number_slip_systems, _slip_plane_normal, _slip_direction, _flow_direction[_qp], crysrot);
   calculateClimbTensor(_number_slip_systems, _slip_direction, _climb_direction[_qp], crysrot);
-} //modified: added calculateClimbTensor()
+}
 
 void
 CrystalPlasticityGlideClimbStressUpdateBase::calculateSchmidTensor(
@@ -402,7 +402,7 @@ CrystalPlasticityGlideClimbStressUpdateBase::calculateSchmidTensor(
   local_plane_normal.resize(number_slip_systems);
 
   // Update slip direction and normal with crystal orientation
-  for (const auto i : make_range(_number_slip_systems))
+  for (const auto i : make_range(number_slip_systems))
   {
     local_direction_vector[i].zero();
     local_plane_normal[i].zero();
@@ -417,12 +417,10 @@ CrystalPlasticityGlideClimbStressUpdateBase::calculateSchmidTensor(
             local_plane_normal[i](j) + crysrot(j, k) * plane_normal_vector[i](k);
       }
 
-    // Calculate Schmid tensor
+    // Calculate Schmid tensor P = s x m
     for (const auto j : make_range(Moose::dim))
       for (const auto k : make_range(Moose::dim))
-      {
         schmid_tensor[i](j, k) = local_direction_vector[i](j) * local_plane_normal[i](k);
-      }
   }
 }
 
@@ -436,26 +434,22 @@ CrystalPlasticityGlideClimbStressUpdateBase::calculateClimbTensor(
   std::vector<RealVectorValue> local_direction_vector;
   local_direction_vector.resize(number_slip_systems);
 
-  // Update slip direction  with crystal orientation
-  for (const auto i : make_range(_number_slip_systems))
+  // Update slip direction with crystal orientation
+  for (const auto i : make_range(number_slip_systems))
   {
     local_direction_vector[i].zero();
 
     for (const auto j : make_range(Moose::dim))
       for (const auto k : make_range(Moose::dim))
-      {
         local_direction_vector[i](j) =
             local_direction_vector[i](j) + crysrot(j, k) * direction_vector[i](k);
-      }
 
-    // Calculate climb tensor
+    // Calculate climb tensor C = s x s
     for (const auto j : make_range(Moose::dim))
       for (const auto k : make_range(Moose::dim))
-      {
-        climb_tensor[i](j, k) = local_direction_vector[i](j) * local_direction_vector[i](j);
-      }
+        climb_tensor[i](j, k) = local_direction_vector[i](j) * local_direction_vector[i](k);
   }
-}//added
+}
 
 void
 CrystalPlasticityGlideClimbStressUpdateBase::calculateShearStress(
@@ -467,20 +461,21 @@ CrystalPlasticityGlideClimbStressUpdateBase::calculateShearStress(
   {
     for (const auto i : make_range(_number_slip_systems))
       _tau[_qp][i] = pk2.doubleContraction(_flow_direction[_qp][i]);
-
-    return;
   }
-
-  RankTwoTensor eigenstrain_deformation_grad = inverse_eigenstrain_deformation_grad.inverse();
-  for (const auto i : make_range(_number_slip_systems))
+  else
   {
-    // compute PK2_hat using deformation gradient
-    RankTwoTensor pk2_hat = eigenstrain_deformation_grad.det() *
-                            eigenstrain_deformation_grad.transpose() * pk2 *
-                            inverse_eigenstrain_deformation_grad.transpose();
-    _tau[_qp][i] = pk2_hat.doubleContraction(_flow_direction[_qp][i]);
+    // compute PK2_hat using the eigenstrain deformation gradient (same for every slip system)
+    const RankTwoTensor eigenstrain_deformation_grad =
+        inverse_eigenstrain_deformation_grad.inverse();
+    const RankTwoTensor pk2_hat = eigenstrain_deformation_grad.det() *
+                                  eigenstrain_deformation_grad.transpose() * pk2 *
+                                  inverse_eigenstrain_deformation_grad.transpose();
+
+    for (const auto i : make_range(_number_slip_systems))
+      _tau[_qp][i] = pk2_hat.doubleContraction(_flow_direction[_qp][i]);
   }
 
+  // the resolved normal stress is needed by the climb law in both cases
   calculateResolvedStressNormal(pk2, inverse_eigenstrain_deformation_grad, num_eigenstrains);
 }
 
@@ -498,15 +493,14 @@ CrystalPlasticityGlideClimbStressUpdateBase::calculateResolvedStressNormal(
     return;
   }
 
-  RankTwoTensor eigenstrain_deformation_grad = inverse_eigenstrain_deformation_grad.inverse();
+  // compute PK2_hat using the eigenstrain deformation gradient (same for every slip system)
+  const RankTwoTensor eigenstrain_deformation_grad = inverse_eigenstrain_deformation_grad.inverse();
+  const RankTwoTensor pk2_hat = eigenstrain_deformation_grad.det() *
+                                eigenstrain_deformation_grad.transpose() * pk2 *
+                                inverse_eigenstrain_deformation_grad.transpose();
+
   for (const auto i : make_range(_number_slip_systems))
-  {
-    // compute PK2_hat using deformation gradient
-    RankTwoTensor pk2_hat = eigenstrain_deformation_grad.det() *
-                            eigenstrain_deformation_grad.transpose() * pk2 *
-                            inverse_eigenstrain_deformation_grad.transpose();
     _eta[_qp][i] = pk2_hat.doubleContraction(_climb_direction[_qp][i]);
-  }
 }
 
 void
@@ -517,40 +511,55 @@ CrystalPlasticityGlideClimbStressUpdateBase::calculateTotalPlasticDeformationGra
     const unsigned int & num_eigenstrains)
 {
   std::vector<Real> dslip_dtau(_number_slip_systems, 0.0);
-  std::vector<Real> dslip_deta(_number_slip_systems, 0.0); //added
+  std::vector<Real> dslip_deta(_number_slip_systems, 0.0);
   std::vector<RankTwoTensor> dtaudpk2(_number_slip_systems);
-  std::vector<RankTwoTensor> detadpk2(_number_slip_systems); //added
+  std::vector<RankTwoTensor> detadpk2(_number_slip_systems);
   std::vector<RankTwoTensor> dfpinvdslip(_number_slip_systems);
+  std::vector<RankTwoTensor> dfpinvdclimb(_number_slip_systems);
 
-  calculateConstitutiveSlipDerivative(dslip_dtau, dslip_deta); //modified
+  calculateConstitutiveSlipDerivative(dslip_dtau, dslip_deta);
+
+  // the eigenstrain transformation is the same for every slip system
+  RankTwoTensor eigenstrain_deformation_grad_old;
+  if (num_eigenstrains)
+    eigenstrain_deformation_grad_old = inverse_eigenstrain_deformation_grad_old.inverse();
 
   for (const auto j : make_range(_number_slip_systems))
   {
     if (num_eigenstrains)
     {
-      RankTwoTensor eigenstrain_deformation_grad_old =
-          inverse_eigenstrain_deformation_grad_old.inverse();
       dtaudpk2[j] = eigenstrain_deformation_grad_old.det() * eigenstrain_deformation_grad_old *
                     _flow_direction[_qp][j] * inverse_eigenstrain_deformation_grad_old;
       detadpk2[j] = eigenstrain_deformation_grad_old.det() * eigenstrain_deformation_grad_old *
-                    _climb_direction[_qp][j] * inverse_eigenstrain_deformation_grad_old; //added
+                    _climb_direction[_qp][j] * inverse_eigenstrain_deformation_grad_old;
     }
     else
+    {
       dtaudpk2[j] = _flow_direction[_qp][j];
-      detadpk2[j] = _climb_direction[_qp][j]; //added
+      detadpk2[j] = _climb_direction[_qp][j];
+    }
+
+    // glide: -F^{p-1}_old P
     dfpinvdslip[j] = -inverse_plastic_deformation_grad_old * _flow_direction[_qp][j];
-    dfpinvdpk2 += (dfpinvdslip[j] * dslip_dtau[j] * _substep_dt).outerProduct(dtaudpk2[j]) + (-inverse_plastic_deformation_grad_old * _climb_direction[_qp][j] * dslip_deta[j] * _substep_dt).outerProduct(detadpk2[j]); //modified
+    // climb: -F^{p-1}_old C
+    dfpinvdclimb[j] = -inverse_plastic_deformation_grad_old * _climb_direction[_qp][j];
+
+    dfpinvdpk2 += (dfpinvdslip[j] * dslip_dtau[j] * _substep_dt).outerProduct(dtaudpk2[j]) +
+                  (dfpinvdclimb[j] * dslip_deta[j] * _substep_dt).outerProduct(detadpk2[j]);
   }
-} //modified
+}
 
 void
 CrystalPlasticityGlideClimbStressUpdateBase::calculateEquivalentSlipIncrement(
     RankTwoTensor & equivalent_slip_increment)
 {
-  // Sum up the slip increments to find the equivalent plastic strain due to slip; calculates the increment in plastic velocity gradient
+  // Sum the glide and climb contributions to the plastic velocity gradient increment L^p dt
   for (const auto i : make_range(_number_slip_systems))
-    equivalent_slip_increment += (_flow_direction[_qp][i] * _slip_increment_glide[_qp][i] + _climb_direction[_qp][i] * _plastic_deformation_increment_climb[_qp][i]) * _substep_dt;
-} //modified
+    equivalent_slip_increment +=
+        (_flow_direction[_qp][i] * _slip_increment_glide[_qp][i] +
+         _climb_direction[_qp][i] * _plastic_deformation_increment_climb[_qp][i]) *
+        _substep_dt;
+}
 
 void
 CrystalPlasticityGlideClimbStressUpdateBase::setQp(const unsigned int & qp)
