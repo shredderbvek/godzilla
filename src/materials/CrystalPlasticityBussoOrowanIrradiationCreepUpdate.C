@@ -3,6 +3,7 @@
 //
 #include "CrystalPlasticityBussoOrowanIrradiationCreepUpdate.h"
 #include "libmesh/int_range.h"
+#include "libmesh/libmesh.h"
 #include <cmath>
 #include <algorithm>
 
@@ -42,6 +43,7 @@ CrystalPlasticityBussoOrowanIrradiationCreepUpdate::validParams()
   params.addParam<Real>("beta_rho", 0.10, "dislocation immobilization constant");
   params.addParam<Real>("beta_i", 0.03, "loop immobilization constant");
   params.addParam<Real>("k_dyn", 100.0, "dynamic recovery coefficient");
+  params.addParam<Real>("k_c", 350, "climb induced recovery constant");
   //point defects and loop evolution params
   params.addParam<Real>("k_not", 1.416e12, "Defect pair creation constant 1/(mm^3s)");
   params.addParam<Real>("k_iv", 5.592e-9, "Defect pair recombination constant (mm^3/s)");
@@ -120,6 +122,7 @@ CrystalPlasticityBussoOrowanIrradiationCreepUpdate::CrystalPlasticityBussoOrowan
     _beta_rho(getParam<Real>("beta_rho")),
     _beta_i(getParam<Real>("beta_i")),
     _k_dyn(getParam<Real>("k_dyn")),
+    _k_c(getParam<Real>("k_c")),
     //point and loop defects
     _k_not(getParam<Real>("k_not")),
     _k_iv(getParam<Real>("k_iv")),
@@ -142,6 +145,7 @@ CrystalPlasticityBussoOrowanIrradiationCreepUpdate::CrystalPlasticityBussoOrowan
     _interstitial_concentration_increment( 0.0),
     _vacancy_concentration_increment(0.0),
     //substepping cache
+    _previous_substep_slip_resistance(_number_slip_systems, 0.0),
     _previous_substep_dislocation_density_mobile(_number_slip_systems, 0.0),
     _previous_substep_dislocation_immobile(_number_slip_systems, 0.0),
     _previous_substep_loop_density(_number_slip_systems, 0.0),
@@ -149,6 +153,7 @@ CrystalPlasticityBussoOrowanIrradiationCreepUpdate::CrystalPlasticityBussoOrowan
     _previous_substep_interstitial_concentration(0.0),
     _previous_substep_vacancy_concentration( 0.0),
     //iteration cache for convergence
+    _slip_resistance_before_update(_number_slip_systems, 0.0),
     _dislocation_density_mobile_before_update(_number_slip_systems, 0.0),
     _dislocation_density_immobile_before_update(_number_slip_systems, 0.0),
     _loop_density_before_update(_number_slip_systems, 0.0),
@@ -251,8 +256,8 @@ CrystalPlasticityBussoOrowanIrradiationCreepUpdate::updateSubstepConstitutiveVar
 bool
 CrystalPlasticityBussoOrowanIrradiationCreepUpdate::calculateSlipRate()
 {
-  slip_glide = calculateSlipRateGlide();
-  slip_climb = calculateSlipRateClimb();
+  bool slip_glide = calculateSlipRateGlide();
+  bool slip_climb = calculateSlipRateClimb();
 
   if (slip_glide && slip_climb)
   {
@@ -402,17 +407,213 @@ CrystalPlasticityBussoOrowanIrradiationCreepUpdate::calculateStateVariableEvolut
 void
 CrystalPlasticityBussoOrowanIrradiationCreepUpdate::calculateDislocationDensityEvolutionIncrement()
 {
-  for (unsigned int i = 0; i < _number_slip_systems; i++)
-  {
-    const Real mul = calculateMultiplicationMobileDislocation(i);
-    const Real climb = calculateClimbRecoveryMobileDislocation(i);
-    const Real trap = calculateTrapMobileDislocation(i);
-    const Real mutual = calculateMutualAnnMobileDislocation(i);
-    const Real ann = calculateInteractionImmobileDislocation(i);
-    const Real dyn = calculateDynamicRecoveryImmobileDislocation(i);
+  Real sum_rho_M = 0.0;
+  Real sum_rho = 0.0;
 
-    _dislocation_density_mobile_increment[i] = mul - climb - mutual - trap;
-    _dislocation_density_immobile_increment[i] = trap - ann - dyn;
+  for (const auto i : make_range(_number_slip_systems))
+  {
+    sum_rho_M += _dislocation_density_mobile[_qp][i];
+    sum_rho += _dislocation_density_mobile[_qp][i] + _dislocation_density_immobile[_qp][i];
+    //clear out increment from previous iteration
+    _dislocation_density_mobile_increment[i] = 0.0;
+    _dislocation_density_immobile_increment[i] = 0.0;
+  }
+
+  for (const auto i : make_range(_number_slip_systems))
+  {
+    const Real mul = _k_mul * std::sqrt(sum_rho_M) * std::abs(_slip_increment_glide[_qp][i])/ _b;
+    const Real climb = _k_c * _dislocation_density_mobile[_qp][i] * std::abs(_plastic_deformation_increment_climb[_qp][i]);
+    const Real trap = (_beta_rho * std::sqrt(sum_rho) + _beta_i * std::sqrt(_loop_density[_qp][i]* _loop_size[_qp][i] )) * std::abs(_slip_increment_glide[_qp][i])/ _b;
+    const Real mutual = 2 * _R_c * _dislocation_density_mobile[_qp][i] * std::abs(_slip_increment_glide[_qp][i])/ _b;
+    const Real ann = 0.5 * _loop_size[_qp][i] * std::sqrt(_loop_density[_qp][i]* _loop_size[_qp][i] ) * std::sqrt(_dislocation_density_immobile[_qp][i]) * * std::abs(_slip_increment_glide[_qp][i])/ _b;
+    const Real dyn = _k_dyn * _dislocation_density_immobile[_qp][i]* (std::abs(_slip_increment_glide[_qp][i])+ std::abs(_plastic_deformation_increment_climb[_qp][i]));
+
+    _dislocation_density_mobile_increment[i] += mul - climb - mutual - trap;
+    _dislocation_density_immobile_increment[i] += trap - ann - dyn;
   }
 }
 
+void
+CrystalPlasticityBussoOrowanIrradiationCreepUpdate::calculateDefectEvolutionIncrement()
+{
+  Real sum_component = 0.0;
+
+  //clear out the increments from the previous iteration
+  _interstitial_concentration_increment = 0.0;
+  _vacancy_concentration_increment = 0.0;
+
+  for (const auto i : make_range(_number_slip_systems))
+  {
+    sum_component += std::abs(_eta[_qp][i])* (_dislocation_density_mobile[_qp][i] + _dislocation_density_immobile[_qp][i]);
+    //clear out increments from the previous iteration
+    _loop_density_increment[i] = 0.0;
+    _loop_size_increment[i] = 0.0;
+  }
+  //point defects concentration increment
+  Real common_term = _K_not - _K_iv * _interstitial_concentration[_qp] * _vacancy_concentration[_qp];
+
+  _interstitial_concentration_increment += common_term - _interstitial_concentration[_qp]* _D_i * std::abs(_z_not_i / _Elas_mod)* sum_component;
+  _vacancy_concentration_increment += common_term - _vacancy_concentration[_qp]* _D_v * std::abs(_z_not_v / _Elas_mod)* sum_component;
+
+  //loop density and size increment
+  Real agg_coeff_loop_size = std::pow(_d_threshold, 2) * _D_i * 0.5 / _i_not;
+
+  for (const auto i : make_range(_number_slip_systems))
+  {
+    Real climb_evol = _k_c * _dislocation_density_mobile[_qp][i] * std::abs(_plastic_deformation_increment_climb[_qp][i]) / (libmesh::pi * _loop_size[_qp][i]);
+    Real ann_evol = 0.5  * std::sqrt(_loop_density[_qp][i]* _loop_size[_qp][i] ) * std::sqrt(_dislocation_density_immobile[_qp][i]) * * std::abs(_slip_increment_glide[_qp][i])/ _b;
+
+    _loop_density_increment[i] += climb_evol - ann_evol;
+
+    Real term_one = std::abs(_z_not_i * _eta[_qp][i] / _Elas_mod);
+    Real term_two = _dislocation_density_mobile[_qp][i] * _interstitial_concentration[_qp] / (_loop_density[_qp][i]* _loop_size[_qp][i]);
+
+    _loop_size_increment[i] += agg_coeff_loop_size * term_one * term_two;
+
+  }
+}
+
+bool
+CrystalPlasticityBussoOrowanIrradiationCreepUpdate::updateStateVariables()
+{
+  bool point_defect_update = updatePointDefects();
+  bool loop_defect_update = updateLoopDefects();
+  bool dis_density_update = updateDislocationDensities();
+
+  if (point_defect_update && loop_defect_update && dis_density_update)
+  {
+    return true;
+  }
+  return false;
+}
+
+bool
+CrystalPlasticityBussoOrowanIrradiationCreepUpdate::updatePointDefects()
+{
+  _interstitial_concentration_increment *= _substep_dt;
+  _vacancy_concentration_increment *= _substep_dt;
+
+  //check to see if the stave variable should be updated
+  if (_previous_substep_interstitial_concentration < _zero_tol && _interstitial_concentration_increment < 0.0)
+  {
+    _interstitial_concentration[_qp] = _previous_substep_interstitial_concentration;
+  }else
+  {
+    _interstitial_concentration[_qp] = _previous_substep_interstitial_concentration + _interstitial_concentration_increment;
+  }
+
+  if (_previous_substep_vacancy_concentration < _zero_tol && _vacancy_concentration_increment < 0.0)
+  {
+    _vacancy_concentration[_qp] = _previous_substep_vacancy_concentration;
+  }else
+  {
+    _vacancy_concentration[_qp] = _previous_substep_vacancy_concentration + _vacancy_concentration_increment;
+  }
+
+  //check if the updates are non negative
+  if (_interstitial_concentration[_qp] < 0.0 && _vacancy_concentration[_qp] < 0.0)
+  {
+    return false;
+  }
+
+  return true;
+}
+
+bool
+CrystalPlasticityBussoOrowanIrradiationCreepUpdate::updateLoopDefects()
+{
+  //perform check to see if ISV vals for each slip system should be updated
+  for (const auto i : make_range(_number_slip_systems))
+  {
+    _loop_density_increment[i] *= _substep_dt;
+    _loop_size_increment[i] *= _substep_dt;
+
+    if (_previous_substep_loop_density[i] < _zero_tol && _loop_density_increment[i] < 0.0)
+    {
+      _loop_density[_qp][i] = _previous_substep_loop_density[i];
+    }else
+    {
+      _loop_density[_qp][i] = _previous_substep_loop_density[i] + _loop_density_increment[i];
+    }
+
+    if (_previous_substep_loop_size[i] < _zero_tol && _loop_size_increment[i] < 0.0)
+    {
+      _loop_size[_qp][i] = _previous_substep_loop_size[i];
+    }else
+    {
+      _loop_size[_qp][i] = _previous_substep_loop_size[i] + _loop_size_increment[i];
+    }
+    //check if the updates are non-negative
+    if (_loop_density[_qp][i] < 0.0 && _loop_size[_qp][i] < 0.0)
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool
+CrystalPlasticityBussoOrowanIrradiationCreepUpdate::updateDislocationDensities()
+{
+  //perform check to see if ISV vals for each slip system should be updated
+  for (const auto i : make_range(_number_slip_systems))
+  {
+    _dislocation_density_mobile_increment[i] *= _substep_dt;
+    _dislocation_density_immobile_increment[i] *= _substep_dt;
+
+    if (_previous_substep_dislocation_density_mobile[i] < _zero_tol && _dislocation_density_mobile_increment[i] < 0.0)
+    {
+      _dislocation_density_mobile[_qp][i] = _previous_substep_dislocation_density_mobile[i];
+    }else
+    {
+      _dislocation_density_mobile[_qp][i] = _previous_substep_dislocation_density_mobile[i] + _dislocation_density_mobile_increment[i];
+    }
+
+    if (_previous_substep_dislocation_density_immobile[i] < _zero_tol && _dislocation_density_immobile_increment[i] < 0.0)
+    {
+      _dislocation_density_immobile[_qp][i] = _previous_substep_dislocation_density_immobile[i];
+    }else
+    {
+      _dislocation_density_immobile[_qp][i] = _previous_substep_dislocation_density_immobile[i] + _dislocation_density_immobile_increment[i];
+    }
+    //check if the updates are non-negative
+    if (_dislocation_density_mobile[_qp][i] < 0.0 && _dislocation_density_immobile[_qp][i] < 0.0)
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool
+CrystalPlasticityBussoOrowanIrradiationCreepUpdate::areConstitutiveStateVariablesConverged()
+{
+  return isConstitutiveStateVariableConverged(_slip_resistance[_qp],
+                                              _slip_resistance_before_update,
+                                              _previous_substep_slip_resistance,
+                                              _resistance_tol) &&
+         isConstitutiveStateVariableConverged(_dislocation_density_mobile[_qp],
+                                              _dislocation_density_mobile_before_update,
+                                              _previous_substep_dislocation_density_mobile,
+                                              _dislocation_density_mobile_tol) &&
+         isConstitutiveStateVariableConverged(_dislocation_density_immobile[_qp],
+                                              _dislocation_density_immobile_before_update,
+                                              _previous_substep_dislocation_density_immobile,
+                                              _dislocation_density_immobile_tol) &&
+         isConstitutiveStateVariableConverged(_loop_density[_qp],
+                                              _loop_density_before_update,
+                                              _previous_substep_loop_density,
+                                              _loop_density_tol) &&
+         isConstitutiveStateVariableConverged(_loop_size[_qp],
+                                              _loop_size_before_update,
+                                              _previous_substep_loop_size,
+                                              _loop_size_tol) &&
+         isConstitutiveStateVariableConverged(_interstitial_concentration[_qp],
+                                              _interstitial_concentration_before_update,
+                                              _previous_substep_interstitial_concentration,
+                                              _interstitial_concentration_tol) &&
+         isConstitutiveStateVariableConverged(_vacancy_concentration[_qp],
+                                              _vacancy_concentration_before_update,
+                                              _previous_substep_vacancy_concentration,
+                                              _vacancy_concentration_tol);
+}

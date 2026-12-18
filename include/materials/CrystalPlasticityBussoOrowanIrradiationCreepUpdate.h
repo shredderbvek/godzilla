@@ -52,22 +52,11 @@ protected:
   // helper method t calculate increment in evolution equations of dislocation densities
   void calculateDislocationDensityEvolutionIncrement();
 
-  //helper methods to calculate mechanisms contributing to evolution of dislocation densities
-  Real calculateMultiplicationMobileDislocation(unsigned int i) const;
-
-  Real calculateClimbRecoveryMobileDislocation(unsigned int i) const;
-
-  Real calculateTrapMobileDislocation(unsigned int i) const;
-
-  Real calculateMutualAnnMobileDislocation(unsigned int i) const;
-
-  Real calculateInteractionImmobileDislocation(unsigned int i) const;
-
-  Real calculateDynamicRecoveryImmobileDislocation(unsigned int i) const;
-
   virtual bool updateStateVariables() override;
 
-  bool updateDefects(); //helper method to update the defect values for the current timestep after convergence
+  bool updatePointDefects(); //helper method to update the point defect values for the current timestep after convergence
+
+  bool updateLoopDefects(); //helper method to update loop defect values for the current timestep after convergence
 
   bool updateDislocationDensities(); //helper method to update the dislocation density values for the current timestep after convergence
 
@@ -109,6 +98,7 @@ protected:
   Real _vacancy_concentration_increment;
 
   // Substepping cache
+  std::vector<Real> _previous_substep_slip_resistance;
   std::vector<Real> _previous_substep_dislocation_density_mobile;
   std::vector<Real> _previous_substep_dislocation_density_immobile;
   std::vector<Real> _previous_substep_loop_density;
@@ -117,6 +107,7 @@ protected:
   Real _previous_substep_vacancy_concentration;
 
   // Iteration cache for convergence check
+  std::vector<Real> _slip_resistance_before_update;
   std::vector<Real> _dislocation_density_mobile_before_update;
   std::vector<Real> _dislocation_density_immobile_before_update;
   std::vector<Real> _loop_density_before_update;
@@ -132,7 +123,7 @@ protected:
   //constitutive parameter: athermal slip resistance
   const Real _G, _q_rho, _r, _q_d;
   //constitutive parameter: dislocation densities
-  const Real _k_mul, _R_c, _beta_rho, _beta_i, _k_dyn;
+  const Real _k_mul, _R_c, _beta_rho, _beta_i, _k_dyn, _k_c;
   //constitutive parameter: defects
   const Real _K_not, _K_iv, _d_threshold, _i_not;
 
