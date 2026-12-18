@@ -360,3 +360,55 @@ binaryoutput
 AGENTS.MD
 references/*
 !references/dislocationCPFEImplementation.md
+
+# ---- Added during app/studies reorganization (2026-12-18) ----
+# Build products and run artifacts
+build/
+lib/
+*.lo
+*.la
+*.so*
+*-opt
+*-dbg
+*-oprof
+*.e
+*_out.csv
+*_cp/
+*.log
+slurm-*.err
+godzilla-slurm-*.err
+*.odb
+__pycache__/
+
+# The app repo tracks only source and build configuration; simulation data lives in ~/projects/godzilla_studies
+*.i
+*.csv
+*.e
+*.inp
+*.odb
+*.msh
+*.ori
+*.png
+*.pdf
+!test/**
+!unit/**
+!doc/**
+
+# Re-ignore build products inside test/, unit/ and doc/ (the negations above would otherwise expose them)
+test/lib/
+**/.libs/
+*.lo
+*.lo.d
+*.la
+*.o
+*.d
+*.a
+*.so*
+*-opt
+*-dbg
+*-oprof
+.jitcache/
+# Test-harness run outputs (gold files stay tracked)
+test/tests/**/*_out.e
+test/tests/**/*_out.csv
+!test/tests/**/gold/**
