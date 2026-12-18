@@ -26,7 +26,7 @@
 set -e
 
 # Move to the submission directory before checking or launching the executable.
-cd "${SLURM_SUBMIT_DIR:-$HOME/projects/godzilla}"
+cd "${SLURM_SUBMIT_DIR:-$PWD}"
 
 # ============================================================
 # Initialize the runtime environment
@@ -58,13 +58,13 @@ command -v mpirun
 command -v srun
 
 echo "===== Missing shared libraries ====="
-if [[ ! -x ./godzilla-opt ]]; then
-    echo "ERROR: ./godzilla-opt is missing or not executable" >&2
+if [[ ! -x "$HOME/projects/godzilla/godzilla-opt" ]]; then
+    echo "ERROR: $HOME/projects/godzilla/godzilla-opt is missing or not executable" >&2
     exit 1
 fi
 
-if ! LDD_OUTPUT="$(ldd ./godzilla-opt)"; then
-    echo "ERROR: Unable to inspect ./godzilla-opt dependencies" >&2
+if ! LDD_OUTPUT="$(ldd "$HOME/projects/godzilla/godzilla-opt")"; then
+    echo "ERROR: Unable to inspect $HOME/projects/godzilla/godzilla-opt dependencies" >&2
     exit 1
 fi
 
@@ -96,7 +96,7 @@ while [[ $# -gt 0 ]]; do
             shift 1
             ;;
         -h|--help)
-            echo "Usage: sbatch godzilla.sbatch -i <input_file.i> [options]"
+            echo "Usage: sbatch ~/projects/godzilla/scripts/godzilla.sbatch -i <input_file.i> [options]"
             echo ""
             echo "Arguments:"
             echo "  -i, --input <file>   Input file name (.i) to run (required)"
@@ -117,7 +117,7 @@ done
 
 if [[ -z "$INPUT_FILE" ]]; then
     echo "Error: No input file specified." >&2
-    echo "Usage: sbatch godzilla.sbatch -i <input_file.i> [options]" >&2
+    echo "Usage: sbatch ~/projects/godzilla/scripts/godzilla.sbatch -i <input_file.i> [options]" >&2
     exit 1
 fi
 
@@ -150,12 +150,12 @@ echo "============================================================"
 
 # Run Godzilla with Slurm srun or fallback to mpirun outside Slurm
 if [[ -n "${SLURM_JOB_ID:-}" ]]; then
-    srun --cpu-bind=cores ./godzilla-opt \
+    srun --cpu-bind=cores "$HOME/projects/godzilla/godzilla-opt" \
         -i "$INPUT_FILE" \
         --n-threads="${SLURM_CPUS_PER_TASK:-1}" \
         "${EXTRA_ARGS[@]}"
 else
-    mpirun -n "${SLURM_NTASKS:-1}" ./godzilla-opt \
+    mpirun -n "${SLURM_NTASKS:-1}" "$HOME/projects/godzilla/godzilla-opt" \
         -i "$INPUT_FILE" \
         --n-threads="${SLURM_CPUS_PER_TASK:-1}" \
         "${EXTRA_ARGS[@]}"
