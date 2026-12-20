@@ -412,3 +412,6 @@ test/lib/
 test/tests/**/*_out.e
 test/tests/**/*_out.csv
 !test/tests/**/gold/**
+
+# local simulation runs (not tracked)
+/simulation/
